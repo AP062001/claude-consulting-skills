@@ -1,0 +1,16 @@
+{
+  "name": "consulting-skills",
+  "description": "Skills that make Claude Code produce consulting-grade business documents.",
+  "owner": {
+    "name": "Aadarsh Pathak",
+    "url": "https://github.com/AP062001"
+  },
+  "plugins": [
+    {
+      "name": "consulting-skills",
+      "source": "./",
+      "description": "Claude Code skills for consulting-grade business work: sourced research reports in Word, with analyst writing, decks and business cases to follow.",
+      "version": "0.2.0"
+    }
+  ]
+}

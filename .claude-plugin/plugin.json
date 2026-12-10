@@ -1,0 +1,13 @@
+{
+  "name": "consulting-skills",
+  "version": "0.2.0",
+  "description": "Claude Code skills for consulting-grade business work: sourced research reports in Word, with analyst writing, decks and business cases to follow.",
+  "author": {
+    "name": "Aadarsh Pathak",
+    "url": "https://github.com/AP062001"
+  },
+  "homepage": "https://github.com/AP062001/claude-consulting-skills",
+  "repository": "https://github.com/AP062001/claude-consulting-skills",
+  "license": "MIT",
+  "keywords": ["consulting", "strategy", "reports", "docx", "business-writing"]
+}
