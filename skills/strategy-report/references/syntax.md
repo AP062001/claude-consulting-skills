@@ -19,6 +19,7 @@ paper: letter                           # letter or a4
 font: Georgia                           # any installed font
 language: en-GB                         # optional; sets the spell-check language
 exhibit_label: Exhibit                  # or Figure
+numbered: true                          # optional; Word numbers section headings 1, 1.1, 1.1.1
 smart_quotes: yes                       # curly quotes in the output
 ---
 ```

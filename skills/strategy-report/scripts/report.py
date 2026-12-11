@@ -726,6 +726,27 @@ class Writer:
         f.bold, f.italic = bold, italic
         f.color.rgb = RGBColor.from_string(color or self.t["d_ink"])
 
+    def _number_headings(self):
+        numbering = self.d.part.numbering_part.element
+        abstract_ids = [int(e.get(qn("w:abstractNumId"))) for e in numbering.findall(qn("w:abstractNum"))]
+        abstract_id = max(abstract_ids, default=-1) + 1
+        abstract = self.el("w:abstractNum", abstractNumId=abstract_id)
+        abstract.append(self.el("w:multiLevelType", val="multilevel"))
+        numbering.insert_element_before(abstract, "w:num", "w:numIdMacAtCleanup")
+        num_id = numbering.add_num(abstract_id).numId
+        for depth in range(3):
+            style = self.d.styles[f"Heading {depth + 1}"]
+            level = self.el("w:lvl", ilvl=depth)
+            level.append(self.el("w:start", val=1))
+            level.append(self.el("w:numFmt", val="decimal"))
+            level.append(self.el("w:pStyle", val=style.style_id))
+            level.append(self.el("w:suff", val="space"))
+            level.append(self.el("w:lvlText", val=".".join(f"%{n}" for n in range(1, depth + 2))))
+            abstract.append(level)
+            num = style.element.get_or_add_pPr().get_or_add_numPr()
+            num.get_or_add_ilvl().val = depth
+            num.get_or_add_numId().val = num_id
+
     def _styles(self):
         t = self.t
         S = self.d.styles
@@ -753,6 +774,9 @@ class Writer:
             pf = st.paragraph_format
             pf.space_before, pf.space_after, pf.keep_with_next = Pt(before), Pt(after), True
             pf.line_spacing = 1.0
+
+        if self.r.meta.get("numbered", "").lower() == "true":
+            self._number_headings()
 
         title = self._reset("Title")
         self._font(title, 19, True, False, t["d_ink"])

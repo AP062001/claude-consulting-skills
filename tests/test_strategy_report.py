@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from xml.etree import ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +68,38 @@ class Examples(unittest.TestCase):
         code, _, err = run_cli(str(dst), "--strict")
         self.assertEqual(code, 0, err)
         self.assertTrue(dst.with_suffix(".docx").exists())
+
+    def test_section_numbering_is_opt_in_and_linked_to_heading_styles(self):
+        w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        for setting in ("true", "false"):
+            with self.subTest(setting=setting):
+                src = self.tmp / "sections.md"
+                src.write_text(f"---\ntitle: Report\nnumbered: {setting}\n---\n"
+                               "## First\n### Detail\n#### Evidence\n## Next\n", encoding="utf-8")
+                code, _, err = run_cli(str(src))
+                self.assertEqual(code, 0, err)
+                path = src.with_suffix(".docx")
+                styles = ET.fromstring(docx_xml(path, "word/styles.xml"))
+
+                def style_num(name):
+                    return styles.find(f"{w}style[@{w}styleId='{name}']/{w}pPr/{w}numPr/{w}numId")
+
+                self.assertIsNone(style_num("Title"))
+                headings = ["Heading1", "Heading2", "Heading3"]
+                if setting == "false":
+                    self.assertTrue(all(style_num(h) is None for h in headings))
+                    continue
+                self.assertEqual(
+                    [styles.find(f"{w}style[@{w}styleId='{name}']/{w}pPr/{w}numPr/{w}ilvl").get(w + "val")
+                     for name in headings], ["0", "1", "2"])
+                num_ids = {style_num(h).get(w + "val") for h in headings}
+                self.assertEqual(len(num_ids), 1)
+                numbering = ET.fromstring(docx_xml(path, "word/numbering.xml"))
+                abstract_id = numbering.find(f"{w}num[@{w}numId='{num_ids.pop()}']/{w}abstractNumId").get(w + "val")
+                levels = numbering.findall(f"{w}abstractNum[@{w}abstractNumId='{abstract_id}']/{w}lvl")
+                self.assertEqual([level.find(w + "pStyle").get(w + "val") for level in levels], headings)
+                self.assertEqual([level.find(w + "lvlText").get(w + "val") for level in levels],
+                                 ["%1", "%1.%2", "%1.%2.%3"])
 
     def test_theme_and_paper(self):
         src = self.tmp / "t.md"
