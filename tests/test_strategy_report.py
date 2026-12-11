@@ -8,6 +8,8 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from docx import Document
+
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "strategy-report"
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -57,6 +59,24 @@ class Examples(unittest.TestCase):
         with zipfile.ZipFile(out) as z:
             self.assertEqual(len([n for n in z.namelist() if n.startswith("word/media/")]), 3)
         self.assertIn('descr="Exhibit 1: The market, by scope of definition', xml)
+
+    def test_coffee_is_clean_and_builds(self):
+        src = SKILL / "examples" / "coffee.md"
+        r = R.Report(src.read_text(encoding="utf-8"), src)
+        self.assertEqual(r.check(), [], "the coffee report should pass its own checker")
+        out = self.tmp / "coffee.docx"
+        code, _, err = run_cli(str(src), "--strict", "-o", str(out))
+        self.assertEqual(code, 0, err)
+        captions = [p.text for p in Document(out).paragraphs if p.style.name == "Caption"]
+        self.assertEqual(len(captions), 4)
+        xml = docx_xml(out)
+        text = "".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", xml))
+        self.assertNotRegex(text, r"(?<![\w.@/])@[A-Za-z][\w-]*")
+        for number, caption in enumerate(captions, start=1):
+            self.assertEqual(caption.split()[:2], ["Exhibit", str(number)])
+            self.assertIn(f"(Exhibit {number})", text)
+        with zipfile.ZipFile(out) as z:
+            self.assertEqual(len([n for n in z.namelist() if n.startswith("word/media/")]), 3)
 
     def test_template_is_clean_and_builds(self):
         dst = self.tmp / "new.md"
