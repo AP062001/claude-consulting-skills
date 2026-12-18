@@ -18,6 +18,7 @@ with `uv run report.py ...` and uv installs them). --pdf and --preview also need
 from __future__ import annotations
 
 import argparse
+import csv
 import io
 import math
 import os
@@ -80,7 +81,7 @@ SOURCE = re.compile(r"^(Sources?|Notes?)\s*:\s*\S", re.I)
 IMAGE = re.compile(r'^!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"([^"]*)")?\s*\)\s*(\{[^}]*\})?\s*$')
 PAGEBREAK = re.compile(r"^(\\newpage|\\pagebreak|<!--\s*pagebreak\s*-->)$")
 OPT_LINE = re.compile(r"^([A-Za-z_][\w-]*)\s*:\s*(.*)$")
-CHART_KEYS = {"type", "title", "caption", "source", "sources", "note", "id", "series", "unit", "prefix",
+CHART_KEYS = {"type", "data", "title", "caption", "source", "sources", "note", "id", "series", "unit", "prefix",
               "decimals", "sort", "width", "fig_width", "fig_height", "labels", "zero", "cols", "x_label",
               "y_label", "filled", "total", "per_row", "label", "base_label", "band_label", "highlight"}
 
@@ -124,7 +125,7 @@ def front_matter(lines):
     return {}, 0  # no closing fence: not front matter
 
 
-def parse(text):
+def parse(text, base=None):
     lines = text.replace("\r\n", "\n").replace("\t", "    ").split("\n")
     meta, i = front_matter(lines)
     blocks, notes, para = [], {}, []
@@ -155,7 +156,7 @@ def parse(text):
                 body.append(lines[i])
                 i += 1
             i += 1
-            blocks.append(fence_block(lang, info, body, ln))
+            blocks.append(fence_block(lang, info, body, ln, base))
             continue
         if PAGEBREAK.match(s):
             flush()
@@ -252,12 +253,12 @@ def parse(text):
     return meta, blocks, notes
 
 
-def fence_block(lang, info, body, ln):
+def fence_block(lang, info, body, ln, base=None):
     kind = lang
     if lang in C.CHARTS or C.resolve(lang) in C.CHARTS:
         kind, info = "chart", lang
     if kind == "chart":
-        return chart_spec(info, body, ln)
+        return chart_spec(info, body, ln, base)
     if kind in ("kpi", "kpis", "stats"):
         items = []
         for k, raw in enumerate(body):
@@ -291,9 +292,46 @@ def fence_block(lang, info, body, ln):
     return {"t": "code", "text": "\n".join(body), "line": ln}
 
 
-def chart_spec(info, body, ln):
+def add_chart_row(spec, cells, line):
+    mark = False
+    if cells and cells[-1] == "*":
+        cells, mark = cells[:-1], True
+    if cells and cells[0].endswith(" *"):
+        cells[0], mark = cells[0][:-2].strip(), True
+    if not spec["rows"] and spec["series"] is None and len(cells) > 1 \
+            and C.resolve(spec["type"]) not in ("timeline", "waterfall") \
+            and all(C.num(c) is None for c in cells[1:]) and cells[1] != "":
+        spec["series"] = cells[1:]
+        return
+    if mark:
+        spec["marked"].add(len(spec["rows"]))
+    spec["rows"].append(cells)
+    spec["row_lines"].append(line)
+
+
+def load_chart_csv(spec, base, name, line):
+    if not name or Path(name).anchor or base is None:
+        spec["data_error"] = (line, "chart data: expected a CSV path relative to the Markdown file")
+        return
+    path = base / name
+    try:
+        if not path.is_file():
+            spec["data_error"] = (line, f"chart data file not found: {name}")
+            return
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            for raw in csv.reader(f, strict=True):
+                cells = [cell.strip() for cell in raw]
+                if any(cells):
+                    add_chart_row(spec, cells, line)
+    except (OSError, csv.Error, ValueError) as e:
+        spec["data_error"] = (line, f"cannot read chart data file {name}: {e}")
+
+
+def chart_spec(info, body, ln, base=None):
     spec = {"t": "chart", "type": info.split()[0] if info else "", "rows": [], "series": None,
             "marked": set(), "opts": {}, "line": ln, "row_lines": []}
+    data = None
+    has_inline_rows = False
     for k, raw in enumerate(body):
         s = raw.strip()
         if not s or s == "---" or TABLE_SEP.match(s):
@@ -307,27 +345,24 @@ def chart_spec(info, body, ln):
                 spec["type"] = val
             elif key == "series":
                 spec["series"] = [x.strip() for x in val.split(",") if x.strip()]
+            elif key == "data":
+                if data is not None:
+                    spec["data_error"] = (ln + k + 1, "use only one data: file per chart")
+                data = (val, ln + k + 1)
             else:
                 spec["opts"][key] = val
             continue
         if "|" in s:
-            cells = split_cells(s)
-            mark = False
-            if cells and cells[-1] == "*":
-                cells, mark = cells[:-1], True
-            if cells and cells[0].endswith(" *"):
-                cells[0], mark = cells[0][:-2].strip(), True
-            if not spec["rows"] and spec["series"] is None and len(cells) > 1 \
-                    and C.resolve(spec["type"]) not in ("timeline", "waterfall") \
-                    and all(C.num(c) is None for c in cells[1:]) and cells[1] != "":
-                spec["series"] = cells[1:]
-                continue
-            if mark:
-                spec["marked"].add(len(spec["rows"]))
-            spec["rows"].append(cells)
-            spec["row_lines"].append(ln + k + 1)
+            has_inline_rows = True
+            add_chart_row(spec, split_cells(s), ln + k + 1)
             continue
         raise ReportError(f"line {ln + k + 1}: in a chart block, expected `key: value` or a data row with `|`, got: {s}")
+    if data is not None and "data_error" not in spec:
+        name, line = data
+        if has_inline_rows:
+            spec["data_error"] = (line, "cannot combine data: with inline chart rows")
+        else:
+            load_chart_csv(spec, base, name, line)
     hl = spec["opts"].pop("highlight", "")
     for name in [h.strip() for h in hl.split(",") if h.strip()]:
         for idx, r in enumerate(spec["rows"]):
@@ -385,7 +420,7 @@ class Report:
     def __init__(self, text, path="report.md"):
         self.path = str(path)
         self.base = Path(path).resolve().parent
-        self.meta, blocks, self.notes = parse(text)
+        self.meta, blocks, self.notes = parse(text, self.base)
         self.warnings = []
         self.label = self.meta.get("exhibit_label", "Exhibit")
         self.blocks = self._shape(blocks)
@@ -524,10 +559,14 @@ class Report:
             if b["t"] == "chart":
                 for l2, key in b.get("unknown", []):
                     self.warn(l2, f"chart option '{key}' is not one the charts read; check the spelling (`report.py charts {C.resolve(b['type'])}`)")
-                try:
-                    validate_chart(b)
-                except C.ChartError as e:
-                    self.warn(b["line"], f"chart: {e}", "error")
+                if "data_error" in b:
+                    l2, message = b["data_error"]
+                    self.warn(l2, message, "error")
+                else:
+                    try:
+                        validate_chart(b)
+                    except C.ChartError as e:
+                        self.warn(b["line"], f"chart: {e}", "error")
         if dash_lines:
             self.warn(dash_lines[0], f"{len(dash_lines)} line(s) use an em or en dash; the house style prefers commas, colons or parentheses", "style")
         self.warnings.sort(key=lambda w: w[0])

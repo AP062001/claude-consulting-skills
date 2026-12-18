@@ -68,6 +68,64 @@ class Examples(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertTrue(dst.with_suffix(".docx").exists())
 
+
+    def test_csv_and_inline_data_build_identical_charts(self):
+        data = self.tmp / "data"
+        data.mkdir()
+        (data / "revenue.csv").write_bytes(
+            b"\xef\xbb\xbfPeriod,Group A,Group B\r\n"
+            b'"Jan, 2025","1,200",3\r\nFeb 2025,2,4\r\n')
+        report = ("The data is in @revenue.\n\n```chart line\n"
+                  "title: Revenue\nid: revenue\n{}\n```\n\nSource: Fictional data.\n")
+        imgs = []
+        for name, rows in (
+            ("external", "data: data/revenue.csv"),
+            ("inline", "| Period | Group A | Group B |\n|---|---|---|\n"
+                       "| Jan, 2025 | 1,200 | 3 |\n| Feb 2025 | 2 | 4 |"),
+        ):
+            with self.subTest(name=name):
+                src = self.tmp / f"{name}.md"
+                src.write_text(report.format(rows), encoding="utf-8")
+                code, _, err = run_cli(str(src), "--strict")
+                self.assertEqual(code, 0, err)
+                with zipfile.ZipFile(src.with_suffix(".docx")) as doc:
+                    pngs = [n for n in doc.namelist() if n.startswith("word/media/")]
+                    self.assertEqual(len(pngs), 1)
+                    imgs.append(doc.read(pngs[0]))
+        self.assertEqual(len(imgs), 2)
+        self.assertEqual(imgs[0], imgs[1])
+
+    def test_csv_first_data_row_is_not_dropped(self):
+        (self.tmp / "values.csv").write_text("One,2\nTwo,4\n", encoding="utf-8")
+        r = R.Report("```chart bar\ndata: values.csv\nhighlight: One\n```\n", self.tmp / "r.md")
+        self.assertEqual(r.exhibits[0]["rows"], [["One", "2"], ["Two", "4"]])
+        self.assertEqual(r.exhibits[0]["marked"], {0})
+
+    def test_csv_missing_and_mixed_data_report_source_line(self):
+        (self.tmp / "available.csv").write_text("One,2\n", encoding="utf-8")
+        for data, extra, msg in (
+            ("missing.csv", "", "chart data file not found: missing.csv"),
+            ("available.csv", "| Label | Value |\n", "cannot combine data: with inline chart rows"),
+        ):
+            with self.subTest(data=data):
+                src = self.tmp / "report.md"
+                src.write_text("Intro @revenue.\n\n```chart bar\nid: revenue\n"
+                               f"data: {data}\n{extra}```\n\nSource: Fictional data.\n", encoding="utf-8")
+                code, _, err = run_cli("check", str(src))
+                self.assertEqual(code, 1, err)
+                self.assertIn(f"{src}:5: error: {msg}", err)
+                code, _, err = run_cli(str(src))
+                self.assertEqual(code, 1, err)
+                self.assertFalse(src.with_suffix(".docx").exists())
+
+    def test_malformed_csv_is_a_checker_error(self):
+        (self.tmp / "invalid.csv").write_text('One,"2\n', encoding="utf-8")
+        r = R.Report("```chart bar\ndata: invalid.csv\n```\n", self.tmp / "r.md")
+        errors = [(line, msg) for line, kind, msg in r.check() if kind == "error"]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertEqual(errors[0][0], 2)
+        self.assertIn("cannot read chart data file invalid.csv:", errors[0][1])
+
     def test_theme_and_paper(self):
         src = self.tmp / "t.md"
         src.write_text("---\ntitle: T\ntheme: '#0B6E4F'\npaper: a4\n---\n\nText.\n", encoding="utf-8")

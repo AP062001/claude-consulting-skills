@@ -68,6 +68,30 @@ Source: Panel data, 2025.
 
 `key: value` lines set the options; `|` lines are the data. A Markdown table works as the data too, and its header row names the series. End a row with `| *` to highlight it (bar, slope, nine_box). `width: 4.5` sets the width on the page in inches.
 
+Instead of inline rows, set `data:` to load a UTF-8 comma-separated CSV file relative to
+the report's Markdown file:
+
+````markdown
+```chart line
+title: Revenue by segment
+id: revenue
+data: data/revenue.csv
+```
+````
+
+For example, `data/revenue.csv` might contain:
+
+```csv
+Year,Group A,Group B
+2024,2,3
+2025,4,5
+```
+
+Use the same columns as the inline form. For chart types that infer series names, the optional
+header supplies them when `series:` is omitted, just like an inline table. Do not combine a
+`data:` file with inline rows. The checker reports a missing or unreadable file at the
+`data:` line.
+
 Run `python3 scripts/report.py charts` for every type with its columns and an example, or `charts <name>` for one. The types: `bar`, `column`, `line`, `compare`, `timeline`, `nine_box`, `dumbbell`, `slope`, `fan`, `icons`, `waterfall`, `mix`, `bullet`.
 
 ### Tables
